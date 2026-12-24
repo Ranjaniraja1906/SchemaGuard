@@ -1,0 +1,20 @@
+# Python
+backend/.venv/
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.db
+
+# Environment variables (NEVER commit secrets!)
+.env
+backend/.env
+frontend/.env
+
+# Node / React (for Member 3)
+frontend/node_modules/
+frontend/dist/
+
+# VS Code & OS files
+.vscode/
+.DS_Store
+Thumbs.db
