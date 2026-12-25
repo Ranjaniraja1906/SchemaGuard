@@ -1,0 +1,60 @@
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from modules.fetch_data import (
+    fetch_table_records_via_rest,
+    test_postgres_readonly_connection,
+)
+
+app = FastAPI(
+    title="SchemaGuard API",
+    description="Data-Aware Database Migration Impact, Risk and Reversibility Analyzer",
+    version="0.1.0",
+)
+
+# Allow Member 3's React + Vite frontend (localhost:5173) to call this API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/")
+def health_check():
+    return {
+        "status": "ok",
+        "project": "SchemaGuard",
+        "module": "Milestone 3 - Database Connection & Data Fetching",
+    }
+
+
+@app.get("/api/connection/test")
+def test_connections():
+    """Test both Supabase REST API and Read-Only PostgreSQL connection."""
+    rest_result = fetch_table_records_via_rest("employees")
+
+    try:
+        pg_result = test_postgres_readonly_connection()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"PostgreSQL connection failed: {exc}",
+        )
+
+    return {
+        "status": "connected",
+        "supabase_rest": {
+            "http_status": rest_result["http_status"],
+            "sample_table": "employees",
+            "row_count": rest_result["row_count"],
+        },
+        "postgresql_readonly": pg_result,
+    }
+
+
+@app.get("/api/tables/{table_name}/records")
+def get_table_records(table_name: str):
+    """Fetch records from a Supabase table via REST API."""
+    return fetch_table_records_via_rest(table_name)
