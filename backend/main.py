@@ -129,3 +129,6 @@ def compare_two_sql_schemas(payload: CompareSQLRequest):
     proposed_schema = parse_sql_to_schema(payload.proposed_sql)
     comparison = compare_schemas(original_schema, proposed_schema)
     return enrich_changes_with_dependencies(comparison, original_schema)
+
+from modules.analysis_routes import router as analysis_router
+app.include_router(analysis_router)
