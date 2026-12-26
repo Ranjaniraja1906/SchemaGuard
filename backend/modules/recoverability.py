@@ -9,6 +9,8 @@ RULES = {
     "ADD_FOREIGN_KEY": (True, False, "Constraint can be dropped; fails if orphan rows exist."),
     "NARROW_INTEGER": (True, False, "Fails if a value is too large; no value is cut."),
     "SHRINK_VARCHAR": (True, True, "Data is lost only if the migration truncates values."),
+    "NARROW_NUMERIC": (True, True, "Rounded values cannot be restored."),
+    "TIMESTAMP_TO_DATE": (True, True, "The time of day cannot be restored."),
     "DROP_COLUMN": (True, True, "Column can be re-added, but its values will not return."),
     "DROP_TABLE": (True, True, "Table can be re-created, but its rows will not return."),
 }

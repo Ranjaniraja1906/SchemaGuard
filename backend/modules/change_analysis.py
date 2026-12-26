@@ -37,6 +37,13 @@ def classify_type_change(old, new):
         return "NO_DATA_EFFECT", {}
     if old == "date" and new.startswith("timestamp"):
         return "NO_DATA_EFFECT", {}
+    new_number = re.fullmatch(number, new)
+    if new_number and (old in INTEGERS or old == "numeric" or a):
+        return "NARROW_NUMERIC", {"precision": int(new_number[1]), "scale": int(new_number[2])}
+    if new in INTEGERS and (old == "numeric" or a):
+        return "NARROW_NUMERIC", {"precision": None, "scale": 0, "new_type": new}
+    if old == "timestamp without time zone" and new == "date":
+        return "TIMESTAMP_TO_DATE", {}
     return "UNSUPPORTED", {}
 
 
@@ -63,6 +70,10 @@ def to_data_change(change):
         kind = "SET_NOT_NULL" if new == "NOT NULL" else "NO_DATA_EFFECT"
     elif obj == "UNIQUE_CONSTRAINT":
         kind = "ADD_UNIQUE" if action == "ADDED" else "NO_DATA_EFFECT"
+        if change.get("columns"):
+            extra = {"columns": change["columns"]}
+    elif obj == "DEFAULT":
+        kind = "NO_DATA_EFFECT"
     elif obj == "PRIMARY_KEY" and new:
         kind, extra = "SET_PRIMARY_KEY", {"columns": list(new)}
     elif obj == "FOREIGN_KEY" and action == "DELETED":
@@ -81,7 +92,7 @@ def unavailable(note):
     return {"affected_rows": None, "total_rows": None, "evidence": "UNAVAILABLE", "note": note}
 
 
-def analyze_changes(comparison, fetch_page):
+def analyze_changes(comparison, fetch_page, schema=None):
     """Return a new result; the input is left unchanged."""
     result = copy.deepcopy(comparison)
     cache = {}
@@ -98,7 +109,8 @@ def analyze_changes(comparison, fetch_page):
                 totals.append(response["total_rows"])
                 return response["records"]
 
-            df = load_table(page, table, page_size=500)
+            known = ((schema or {}).get("tables", {}).get(table) or {}).get("columns")
+            df = load_table(page, table, page_size=500, columns=list(known) if known else None)
             if len(df) != totals[0] or len(set(totals)) > 1:
                 raise ValueError("Fetched rows are incomplete or changed while reading")
             # Identical rows can be real, but across pages they could also be a repeat

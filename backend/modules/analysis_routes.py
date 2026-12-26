@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from modules.change_analysis import analyze_changes
 from modules.comparison import compare_schemas
+from modules.constraint_changes import add_constraint_changes
 from modules.data_impact import analyze_impact, load_table
 from modules.dependency_analysis import enrich_changes_with_dependencies
 from modules.fetch_data import fetch_table_records_via_rest
@@ -73,5 +74,7 @@ def analyze_sql(payload: SQLInput):
     if not proposed["tables"]:
         # Otherwise every live table would be reported as deleted
         raise HTTPException(status_code=400, detail="No CREATE TABLE statement could be parsed")
-    comparison = enrich_changes_with_dependencies(compare_schemas(original, proposed), original)
-    return analyze_changes(comparison, fetch_table_records_via_rest)
+    comparison = add_constraint_changes(compare_schemas(original, proposed),
+                                        original, proposed, payload.sql)
+    comparison = enrich_changes_with_dependencies(comparison, original)
+    return analyze_changes(comparison, fetch_table_records_via_rest, schema=original)

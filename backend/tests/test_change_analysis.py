@@ -31,7 +31,7 @@ def run(item, rows):
     (change("COLUMN_TYPE", "MODIFIED", "character varying(3)", "text"), "NO_DATA_EFFECT"),
     (change("COLUMN_TYPE", "MODIFIED", "character varying", "character varying(3)"), "SHRINK_VARCHAR"),
     (change("COLUMN_TYPE", "MODIFIED", "bigint", "integer"), "NARROW_INTEGER"),
-    (change("COLUMN_TYPE", "MODIFIED", "timestamp without time zone", "date"), "UNSUPPORTED"),
+    (change("COLUMN_TYPE", "MODIFIED", "timestamp with time zone", "date"), "UNSUPPORTED"),
     (change("NOT_NULL_CONSTRAINT", "MODIFIED", "NULLABLE", "NOT NULL"), "SET_NOT_NULL"),
     (change("NOT_NULL_CONSTRAINT", "MODIFIED", "NOT NULL", "NULLABLE"), "NO_DATA_EFFECT"),
     (change("UNIQUE_CONSTRAINT", "ADDED"), "ADD_UNIQUE"),

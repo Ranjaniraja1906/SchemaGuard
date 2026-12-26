@@ -1,4 +1,6 @@
 """Milestone 10: how many real rows does a proposed change affect?"""
+from decimal import Decimal, InvalidOperation
+
 import pandas as pd
 
 INTEGER_RANGES = {"smallint": (-32768, 32767), "integer": (-2147483648, 2147483647)}
@@ -44,7 +46,8 @@ def analyze_impact(change, df, ref_df=None):
     if kind == "ADD_REQUIRED_COLUMN":
         return result(total, note="Existing rows would have no value")
     if kind not in {"DROP_TABLE", "DROP_COLUMN", "SET_NOT_NULL", "SHRINK_VARCHAR", "ADD_UNIQUE",
-                    "SET_PRIMARY_KEY", "ADD_FOREIGN_KEY", "NARROW_INTEGER"}:
+                    "SET_PRIMARY_KEY", "ADD_FOREIGN_KEY", "NARROW_INTEGER",
+                    "NARROW_NUMERIC", "TIMESTAMP_TO_DATE"}:
         return unavailable(f"Unsupported change type: {kind}")
     length = change.get("new_length")
     if kind == "SHRINK_VARCHAR" and (type(length) is not int or length <= 0):
@@ -79,6 +82,22 @@ def analyze_impact(change, df, ref_df=None):
             return result(sum(not low <= int(v) <= high for v in df[cols[0]].dropna()))
         except (TypeError, ValueError):
             return unavailable("Column has values that are not whole numbers")
+    if kind == "TIMESTAMP_TO_DATE":
+        times = [str(v)[11:19] for v in df[cols[0]].dropna()]
+        return result(sum(t not in ("", "00:00:00") for t in times),
+                      note="Rows that would lose a time of day")
+    if kind == "NARROW_NUMERIC":
+        try:
+            values = [Decimal(str(v)) for v in df[cols[0]].dropna()]
+            step = Decimal(1).scaleb(-change["scale"])
+            if change["precision"] is not None:
+                limit = Decimal(10) ** (change["precision"] - change["scale"])
+            else:
+                limit = Decimal(INTEGER_RANGES.get(change.get("new_type"), (0, 2**63 - 1))[1]) + 1
+            return result(sum(abs(v) >= limit or v % step != 0 for v in values),
+                          note="Rows that are too large or would be rounded")
+        except (InvalidOperation, KeyError):
+            return unavailable("Column has values that are not numbers")
     # ADD_FOREIGN_KEY: values with no matching row in the referenced table
     ref = change.get("ref_column")
     if ref_df is None or (len(ref_df.columns) and ref not in ref_df.columns):
