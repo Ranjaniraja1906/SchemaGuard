@@ -6,14 +6,14 @@ from modules.fetch_data import (
     test_postgres_readonly_connection,
 )
 from modules.schema_extractor import extract_live_schema, parse_sql_to_schema
+from modules.comparison import compare_schemas
 
 app = FastAPI(
     title="SchemaGuard API",
     description="Data-Aware Database Migration Impact, Risk and Reversibility Analyzer",
-    version="0.2.0",
+    version="0.3.0",
 )
 
-# Allow Member 3's React + Vite frontend (localhost:5173) to call this API
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -27,12 +27,17 @@ class SQLParseRequest(BaseModel):
     sql: str
 
 
+class CompareSQLRequest(BaseModel):
+    original_sql: str
+    proposed_sql: str
+
+
 @app.get("/")
 def health_check():
     return {
         "status": "ok",
         "project": "SchemaGuard",
-        "module": "Milestone 4 - Schema Extraction & SQLGlot Parsing",
+        "module": "Milestone 5 - Schema Comparison Engine",
     }
 
 
@@ -82,3 +87,25 @@ def get_live_schema():
 def parse_proposed_sql(payload: SQLParseRequest):
     """Parse proposed PostgreSQL DDL SQL using SQLGlot into normalized schema JSON."""
     return parse_sql_to_schema(payload.sql)
+
+
+@app.post("/api/schema/compare-live")
+def compare_live_with_proposed_sql(payload: SQLParseRequest):
+    """Compare the live Supabase PostgreSQL schema against proposed SQL."""
+    try:
+        original_schema = extract_live_schema()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to extract live schema: {exc}",
+        )
+    proposed_schema = parse_sql_to_schema(payload.sql)
+    return compare_schemas(original_schema, proposed_schema)
+
+
+@app.post("/api/schema/compare-sql")
+def compare_two_sql_schemas(payload: CompareSQLRequest):
+    """Compare an original SQL schema against a proposed SQL schema."""
+    original_schema = parse_sql_to_schema(payload.original_sql)
+    proposed_schema = parse_sql_to_schema(payload.proposed_sql)
+    return compare_schemas(original_schema, proposed_schema)
