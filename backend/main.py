@@ -15,7 +15,7 @@ from modules.dependency_analysis import (
 app = FastAPI(
     title="SchemaGuard API",
     description="Data-Aware Database Migration Impact, Risk and Reversibility Analyzer",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -41,14 +41,14 @@ def health_check():
     return {
         "status": "ok",
         "project": "SchemaGuard",
-        "module": "Milestone 6 - Complete Member 1 Schema & Dependency Analysis API",
+        "module": "Milestone 7 - Large Dataset Pagination & Full Schema Analysis API",
     }
 
 
 @app.get("/api/connection/test")
 def test_connections():
     """Test both Supabase REST API and Read-Only PostgreSQL connection."""
-    rest_result = fetch_table_records_via_rest("employees")
+    rest_result = fetch_table_records_via_rest("employees", limit=5, offset=0)
 
     try:
         pg_result = test_postgres_readonly_connection()
@@ -64,15 +64,16 @@ def test_connections():
             "http_status": rest_result["http_status"],
             "sample_table": "employees",
             "row_count": rest_result["row_count"],
+            "total_rows": rest_result["total_rows"],
         },
         "postgresql_readonly": pg_result,
     }
 
 
 @app.get("/api/tables/{table_name}/records")
-def get_table_records(table_name: str):
-    """Fetch records from a Supabase table via REST API."""
-    return fetch_table_records_via_rest(table_name)
+def get_table_records(table_name: str, limit: int = 50, offset: int = 0):
+    """Fetch paginated records + total row count from a Supabase table via REST API."""
+    return fetch_table_records_via_rest(table_name, limit=limit, offset=offset)
 
 
 @app.get("/api/schema/live")
