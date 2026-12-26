@@ -7,11 +7,15 @@ from modules.fetch_data import (
 )
 from modules.schema_extractor import extract_live_schema, parse_sql_to_schema
 from modules.comparison import compare_schemas
+from modules.dependency_analysis import (
+    analyze_schema_dependencies,
+    enrich_changes_with_dependencies,
+)
 
 app = FastAPI(
     title="SchemaGuard API",
     description="Data-Aware Database Migration Impact, Risk and Reversibility Analyzer",
-    version="0.3.0",
+    version="1.0.0",
 )
 
 app.add_middleware(
@@ -37,7 +41,7 @@ def health_check():
     return {
         "status": "ok",
         "project": "SchemaGuard",
-        "module": "Milestone 5 - Schema Comparison Engine",
+        "module": "Milestone 6 - Complete Member 1 Schema & Dependency Analysis API",
     }
 
 
@@ -89,9 +93,22 @@ def parse_proposed_sql(payload: SQLParseRequest):
     return parse_sql_to_schema(payload.sql)
 
 
+@app.get("/api/schema/dependencies/live")
+def get_live_dependencies():
+    """Analyze direct & indirect dependencies in the live Supabase PostgreSQL database."""
+    try:
+        live_schema = extract_live_schema()
+        return analyze_schema_dependencies(live_schema)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to analyze live dependencies: {exc}",
+        )
+
+
 @app.post("/api/schema/compare-live")
 def compare_live_with_proposed_sql(payload: SQLParseRequest):
-    """Compare the live Supabase PostgreSQL schema against proposed SQL."""
+    """Compare live Supabase schema against proposed SQL and attach NetworkX dependency impact."""
     try:
         original_schema = extract_live_schema()
     except Exception as exc:
@@ -100,12 +117,14 @@ def compare_live_with_proposed_sql(payload: SQLParseRequest):
             detail=f"Failed to extract live schema: {exc}",
         )
     proposed_schema = parse_sql_to_schema(payload.sql)
-    return compare_schemas(original_schema, proposed_schema)
+    comparison = compare_schemas(original_schema, proposed_schema)
+    return enrich_changes_with_dependencies(comparison, original_schema)
 
 
 @app.post("/api/schema/compare-sql")
 def compare_two_sql_schemas(payload: CompareSQLRequest):
-    """Compare an original SQL schema against a proposed SQL schema."""
+    """Compare two SQL schemas and attach NetworkX direct & indirect dependency impact."""
     original_schema = parse_sql_to_schema(payload.original_sql)
     proposed_schema = parse_sql_to_schema(payload.proposed_sql)
-    return compare_schemas(original_schema, proposed_schema)
+    comparison = compare_schemas(original_schema, proposed_schema)
+    return enrich_changes_with_dependencies(comparison, original_schema)
