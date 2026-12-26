@@ -7,21 +7,24 @@ from database.supabase_connection import (
     get_readonly_pg_connection,
 )
 
-# Only allow safe table names (letters, numbers, underscores)
 VALID_TABLE_PATTERN = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 
-def fetch_table_records_via_rest(table_name: str) -> dict:
-    """Fetch all rows from a Supabase table using HTTP GET."""
+def fetch_table_records_via_rest(table_name: str, limit: int = 50, offset: int = 0) -> dict:
+    """Fetch paginated rows + exact total count from a Supabase table via HTTP GET."""
     if not VALID_TABLE_PATTERN.match(table_name):
         raise HTTPException(
             status_code=400,
             detail=f"Invalid table name '{table_name}'. Use letters, numbers, and underscores only.",
         )
 
+    safe_limit = max(1, min(limit, 500))
+    safe_offset = max(0, offset)
+
     config = get_supabase_config()
     headers = get_supabase_headers()
-    endpoint = f"{config['url']}/rest/v1/{table_name}?select=*"
+    headers["Prefer"] = "count=exact"  # Ask Supabase for exact total row count
+    endpoint = f"{config['url']}/rest/v1/{table_name}?select=*&limit={safe_limit}&offset={safe_offset}"
 
     try:
         with httpx.Client(timeout=15.0) as client:
@@ -32,13 +35,23 @@ def fetch_table_records_via_rest(table_name: str) -> dict:
             detail=f"Could not reach Supabase REST API: {exc}",
         )
 
-    # Explicit handling of common HTTP error codes (Module 1 requirement)
-    if response.status_code == 200:
+    if response.status_code in (200, 206):
         records = response.json()
+        # Parse total row count from Content-Range header (e.g. '0-49/2500')
+        total_rows = len(records)
+        content_range = response.headers.get("content-range", "")
+        if "/" in content_range:
+            total_part = content_range.split("/")[-1]
+            if total_part.isdigit():
+                total_rows = int(total_part)
+
         return {
             "table": table_name,
             "http_status": 200,
+            "limit": safe_limit,
+            "offset": safe_offset,
             "row_count": len(records),
+            "total_rows": total_rows,
             "records": records,
         }
     elif response.status_code == 400:
