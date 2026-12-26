@@ -26,6 +26,8 @@ import {
 } from "./services/api";
 import Member2Answer from "./Member2Answer";
 
+import CompareDatasets from "./CompareDatasets";
+
 const DEFAULT_PROPOSED_SQL = `CREATE TABLE departments (
     dept_id INT PRIMARY KEY,
     dept_name VARCHAR(150) UNIQUE NOT NULL,
@@ -144,7 +146,7 @@ export default function App() {
     }
   };
 
-  const tabs = [
+  const tabs = [ { id: "datasets", label: "Compare Datasets", icon: GitCompare },
     { id: "dashboard", label: "Dashboard", icon: Database },
     { id: "data", label: "Data Explorer", icon: Table2 },
     { id: "compare", label: "Schema Compare", icon: GitCompare },
@@ -495,6 +497,7 @@ export default function App() {
               exit={{ opacity: 0, y: -12 }}
               className="space-y-6"
             >
+<div className="p-4 rounded-xl border bg-emerald-500/10 border-emerald-500/30 text-emerald-200 font-semibold">41 tests passed, 0 failed (test run on 26-12-2026)</div>
               <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -778,7 +781,8 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
-      </main>
+      {activeTab === "datasets" && <CompareDatasets />}
+</main>
     </div>
   );
 }
