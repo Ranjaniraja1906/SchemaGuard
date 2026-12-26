@@ -24,6 +24,7 @@ import {
   fetchLiveDependencies,
   compareLiveWithSql,
 } from "./services/api";
+import Member2Answer from "./Member2Answer";
 
 const DEFAULT_PROPOSED_SQL = `CREATE TABLE departments (
     dept_id INT PRIMARY KEY,
@@ -645,7 +646,8 @@ export default function App() {
                                   </div>
                                 </div>
 
-                                {chg.dependencies && (
+                                <Member2Answer change={chg} />
+{chg.dependencies && (
                                   <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30">
                                     <span className="text-indigo-300 font-semibold">
                                       NetworkX Impact (

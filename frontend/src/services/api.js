@@ -24,4 +24,4 @@ export const fetchLiveDependencies = async () =>
   (await api.get("/api/schema/dependencies/live")).data;
 
 export const compareLiveWithSql = async (sql) =>
-  (await api.post("/api/schema/compare-live", { sql })).data;
+  (await api.post("/api/data/analyze-sql", { sql }, { timeout: 120000 })).data;
