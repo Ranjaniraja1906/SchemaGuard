@@ -42,5 +42,16 @@ export function layoutGraph({ nodes, edges }) {
       labelBgBorderRadius: 6,
     };
   });
+  // Fixed spots for the current seven objects, so that no label is covered
+  const spots = {
+    departments: [0, 540], employees: [320, 160], projects: [700, 380], payroll_records: [720, 0],
+    assignments: [1180, 280], department_payroll_summary: [1140, 80],
+  };
+  const name = (n) => n.data?.label ?? n.id;
+  if (placed.length === 7 && placed.filter((n) => spots[name(n)]).length === 6)
+    for (const n of placed) {
+      const [x, y] = spots[name(n)] ?? [1020, 180];
+      n.position = { x, y };
+    }
   return { nodes: placed, edges: styled };
 }
