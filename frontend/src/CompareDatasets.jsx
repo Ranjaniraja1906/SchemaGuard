@@ -1,5 +1,25 @@
-import { useEffect, useState } from "react";
-import { fetchLiveSchema, fetchTableRecords } from "./services/api";
+import { useEffect, useRef, useState } from "react";
+import { fetchTableRecords } from "./services/api";
+
+const STORE = "currentDataset";
+const TABLE = "employees";
+
+function errorText(err) {
+  if (err?.response) return err.response.data?.detail || `Server error ${err.response.status}.`;
+  if (err?.request) return "No reply from the backend. Is it running?";
+  return err?.message || "Something went wrong.";
+}
+
+// Browser storage can be blocked or full, so every access is guarded
+function readSaved() {
+  try {
+    const text = localStorage.getItem(STORE);
+    if (!text) return null;
+    return text.startsWith("{") ? JSON.parse(text) : parseCsv(text);
+  } catch {
+    return null;
+  }
+}
 
 // Reads CSV text, including quoted commas and line breaks
 function parseCsv(text) {
@@ -17,11 +37,19 @@ function parseCsv(text) {
     else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
     else if (c !== "\r") cell += c;
   }
+  if (quoted) throw new Error("The CSV file has an unclosed quote.");
   if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
   const [columns = [], ...body] = rows.filter((r) => r.some((v) => v !== ""));
+  if (!columns.length || !body.length) throw new Error("The CSV file has no data rows.");
+  if (columns.some((c) => !c.trim()) || new Set(columns).size !== columns.length)
+    throw new Error("The CSV file has empty or repeated column names.");
+  const bad = body.findIndex((r) => r.length !== columns.length);
+  if (bad !== -1) throw new Error(`Data row ${bad + 1} has the wrong number of values.`);
+  // Removes the apostrophe that the download adds in front of formula-like text
+  const plain = (v) => v.replace(/^'(?=[=+\-@\t\r])/, "");
   return {
     columns,
-    records: body.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i] ?? ""]))),
+    records: body.map((r) => Object.fromEntries(columns.map((c, i) => [c, plain(r[i])]))),
   };
 }
 
@@ -51,7 +79,11 @@ async function loadTable(table) {
 }
 
 function toCsv({ columns, records }) {
-  const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+  const cell = (value) => {
+    // Stops a spreadsheet from running a value as a formula
+    const v = /^[=+\-@\t\r]/.test(value) && !/^-?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
+    return /[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
+  };
   return [columns, ...records.map((r) => columns.map((c) => r[c]))]
     .map((row) => row.map(cell).join(","))
     .join("\n");
@@ -86,46 +118,71 @@ function compare(oldData, newData, key) {
 }
 
 export default function CompareDatasets() {
-  const [tables, setTables] = useState({});
-  const [table, setTable] = useState("");
-  const [oldData, setOldData] = useState(null);
+  const [saved] = useState(readSaved);
+  const [isSaved, setIsSaved] = useState(Boolean(saved));
+  const [oldData, setOldData] = useState(saved);
   const [newData, setNewData] = useState(null);
-  const [key, setKey] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const fileInput = useRef(null);
+  const key = "id";
 
   useEffect(() => {
-    fetchLiveSchema()
-      .then(async (schema) => { setTables(schema.tables); setTable("employees"); setKey("id"); const saved = localStorage.getItem("currentDataset"); setOldData(saved ? parseCsv(saved) : await loadTable("employees")); })
-      .catch(() => setError("Cannot reach Supabase. Is the backend running?"));
-  }, []);
+    if (saved) return;
+    loadTable(TABLE).then(setOldData).catch((err) => setError(errorText(err)));
+  }, [saved]);
 
-  const chooseTable = async (name) => {
-    setTable(name);
-    setOldData(null);
+  const clearNew = () => {
     setNewData(null);
     setResult(null);
     setError("");
-    setKey(Object.entries(tables[name]?.columns || {}).find(([, c]) => c.primary_key)?.[0] || "");
-    if (!name) return;
-    try {
-      setOldData(await loadTable(name));
-    } catch (err) {
-      setError(err.message);
-    }
+    if (fileInput.current) fileInput.current.value = "";
   };
 
   const upload = async (e) => {
     const file = e.target.files[0];
-    setNewData(file ? parseCsv(await file.text()) : null);
+    setNewData(null);
     setResult(null);
     setError("");
+    if (!file) return;
+    try {
+      if (!file.name.toLowerCase().endsWith(".csv")) throw new Error("Choose a .csv file.");
+      setNewData(parseCsv(await file.text()));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const save = () => {
+    const data = newData;
+    clearNew();
+    setOldData(data);
+    try {
+      localStorage.setItem(STORE, JSON.stringify(data));
+      setIsSaved(true);
+    } catch {
+      setIsSaved(false);
+      try { localStorage.removeItem(STORE); } catch { /* storage is blocked */ }
+      setError("The browser could not save this file. It is kept only until you leave this screen.");
+    }
+  };
+
+  const reset = async () => {
+    try { localStorage.removeItem(STORE); } catch { /* storage is blocked */ }
+    clearNew();
+    setIsSaved(false);
+    setOldData(null);
+    try {
+      setOldData(await loadTable(TABLE));
+    } catch (err) {
+      setError(errorText(err));
+    }
   };
 
   const download = () => {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([toCsv(oldData)], { type: "text/csv" }));
-    link.download = `${table}.csv`;
+    link.download = `${TABLE}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   };
@@ -151,8 +208,8 @@ export default function CompareDatasets() {
       <div className="grid md:grid-cols-2 gap-4">
         <div className={box}>
           <p className="font-semibold text-white text-base mb-3">1. Old dataset (current)</p>
-          <p className="text-slate-300">{localStorage.getItem("currentDataset") ? "Your last saved dataset" : "Current employees data in Supabase"}</p>
-          {table && !oldData && !error && <p className="text-slate-400 mt-3">Loading rows...</p>}
+          <p className="text-slate-300">{isSaved ? "Your last saved dataset" : "Current employees data in Supabase"}</p>
+          {!oldData && !error && <p className="text-slate-400 mt-3">Loading rows...</p>}
           {oldData && (
             <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
               <span className="text-emerald-300">{oldData.records.length.toLocaleString()} rows loaded</span>
@@ -163,7 +220,7 @@ export default function CompareDatasets() {
 
         <div className={box}>
           <p className="font-semibold text-white text-base mb-3">2. New dataset (modified CSV)</p>
-          <input key={table} type="file" accept=".csv" disabled={!oldData} onChange={upload} className="cursor-pointer" />
+          <input ref={fileInput} type="file" accept=".csv" disabled={!oldData} onChange={upload} className="cursor-pointer" />
           {newData && <p className="text-emerald-300 mt-3">{newData.records.length.toLocaleString()} rows in file</p>}
         </div>
       </div>
@@ -173,7 +230,7 @@ export default function CompareDatasets() {
         3. Compare
       </button>
 
-      {result && <button onClick={() => { localStorage.setItem("currentDataset", toCsv(newData)); setOldData(newData); setNewData(null); setResult(null); document.querySelector("input[type=file]").value = ""; }} className="mr-4 px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer">4. Save as current dataset</button>} <button onClick={() => { localStorage.removeItem("currentDataset"); window.location.reload(); }} className="underline text-cyan-300 cursor-pointer">Reset to Supabase data</button> {error && <p className="text-rose-300">{error}</p>}
+      {result && <button onClick={save} className="mr-4 px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer">4. Save as current dataset</button>} <button onClick={reset} className="underline text-cyan-300 cursor-pointer">Reset to Supabase data</button> {error && <p className="text-rose-300">{error}</p>}
 
       {result && (
         <>

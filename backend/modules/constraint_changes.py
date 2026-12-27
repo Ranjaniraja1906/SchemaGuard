@@ -1,5 +1,6 @@
 """Changes the schema comparison does not report: DEFAULT, CHECK and table-level UNIQUE."""
 import re
+from decimal import Decimal
 
 QUOTED = re.compile(r"('(?:[^']|'')*')")
 CAST = re.compile(r'::\s*"?[a-z_]+(?: [a-z_]+)*"?(?:\(\d+(?:,\s*\d+)?\))?(?:\[\])?')
@@ -20,6 +21,17 @@ def _default(value):
     text = {"current_timestamp": "now()", "now": "now()"}.get(text, text)
     number = re.fullmatch(r"'(-?\d+(?:\.\d+)?)'", text)
     return number[1] if number else text
+
+
+def _same_default(before, after, column_type):
+    a, b = _default(before), _default(after)
+    if a == b:
+        return True
+    number = r"-?\d+(?:\.\d+)?"
+    numeric = str(column_type).startswith(("smallint", "integer", "bigint", "numeric",
+                                           "real", "double"))
+    return bool(numeric and a and b and re.fullmatch(number, a) and re.fullmatch(number, b)
+                and Decimal(a) == Decimal(b))
 
 
 def _check(definition):
@@ -82,11 +94,12 @@ def _live_uniques(table):
     return found
 
 
-def _change(table, name, object_type, action, old, new, risk, evidence, impact, advice):
+def _change(table, name, object_type, action, old, new, risk, evidence, impact, advice,
+            state="VERIFIED"):
     return {"object_name": name, "table_name": table, "object_type": object_type,
             "change_type": action,
             "flag_color": {"ADDED": "GREEN", "DELETED": "RED", "MODIFIED": "YELLOW"}[action],
-            "old_definition": old, "new_definition": new, "evidence_state": "VERIFIED",
+            "old_definition": old, "new_definition": new, "evidence_state": state,
             "evidence": evidence, "risk_level": risk, "impact": impact,
             "recommendation": advice, "user_decision": "PENDING"}
 
@@ -108,7 +121,7 @@ def add_constraint_changes(comparison, original, proposed, proposed_sql):
             before, after = info.get("default"), new["columns"][column].get("default")
             if "nextval(" in str(before) and after is None:
                 continue  # SERIAL columns
-            if _default(before) == _default(after):
+            if _same_default(before, after, info.get("type")):
                 continue
             action = "ADDED" if before is None else "DELETED" if after is None else "MODIFIED"
             extra.append(_change(
@@ -131,23 +144,48 @@ def add_constraint_changes(comparison, original, proposed, proposed_sql):
 
         # A UNIQUE written at table level is kept, so it must not show as removed
         kept = [group for group in uniques if group in live]
-        kept_columns = {f"{table}.{column}" for group in kept for column in group}
+        # Written alone, or only ever part of a composite that is still there
+        kept_columns = {f"{table}.{column}" for group in kept for column in group
+                        if (column,) in uniques or (column,) not in live}
         kept_indexes = {live[group] for group in kept}
         changes = [c for c in changes if not (
             c.get("table_name") == table and c.get("change_type") == "DELETED"
             and ((c.get("object_type") == "UNIQUE_CONSTRAINT" and c["object_name"] in kept_columns)
                  or (c.get("object_type") == "INDEX" and c["object_name"] in kept_indexes)))]
 
-        before = sorted(_check(c["definition"]) for c in old.get("check_constraints", []))
+        old_checks = [c["definition"] for c in old.get("check_constraints", [])]
         written = [c["definition"] for c in new.get("check_constraints", [])] + sql_checks
-        if before != sorted(_check(c) for c in written):
+        before = {_check(c) for c in old_checks}
+        after = {_check(c) for c in written}
+        if before != after:
+            action = "ADDED" if before < after else "DELETED" if after < before else "MODIFIED"
             extra.append(_change(
-                table, f"{table}.CHECK", "CHECK_CONSTRAINT", "MODIFIED",
-                "; ".join(c["definition"] for c in old.get("check_constraints", [])) or None,
-                "; ".join(written) or None, "MEDIUM",
-                f"CHECK rules of '{table}' look different.",
+                table, f"{table}.CHECK", "CHECK_CONSTRAINT", action,
+                "; ".join(old_checks) or None, "; ".join(dict.fromkeys(written)) or None,
+                "MEDIUM", f"CHECK rules of '{table}' look different.",
                 "Existing rows are not tested against CHECK rules.",
-                "Compare the rules and test the rows by hand."))
+                "Compare the rules and test the rows by hand.", state="UNSUPPORTED"))
+
+    for table, new in proposed.get("tables", {}).items():
+        if table in original.get("tables", {}):
+            continue
+        uniques, sql_checks = _table_constraints(sql_tables.get(table, []))
+        found = [("DEFAULT", f"{table}.{column}", info["default"])
+                 for column, info in new.get("columns", {}).items()
+                 if info.get("default") is not None]
+        found += [("UNIQUE_CONSTRAINT", f"{table}.({', '.join(group)})",
+                   f"UNIQUE({', '.join(group)})") for group in sorted(uniques)]
+        written = [c["definition"] for c in new.get("check_constraints", [])] + sql_checks
+        found += [("CHECK_CONSTRAINT", f"{table}.CHECK", text) for text in dict.fromkeys(written)]
+        for object_type, name, definition in found:
+            item = _change(
+                table, name, object_type, "ADDED", None, definition, "LOW",
+                f"{object_type} is part of new table '{table}'.",
+                "The table is new, so no stored rows are affected.",
+                "Review the rule before creating the table.",
+                state="UNSUPPORTED" if object_type == "CHECK_CONSTRAINT" else "INFERRED")
+            item["new_table"] = True
+            extra.append(item)
 
     number = max((int(c["change_id"].split("-")[1]) for c in comparison.get("changes", [])),
                  default=0)

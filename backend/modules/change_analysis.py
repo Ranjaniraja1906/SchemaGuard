@@ -57,7 +57,9 @@ def to_data_change(change):
         data["column"] = name.split(".", 1)[1]
     kind, extra = "UNSUPPORTED", {}
 
-    if obj == "TABLE":
+    if change.get("new_table") and obj != "CHECK_CONSTRAINT":
+        kind = "NO_DATA_EFFECT"
+    elif obj == "TABLE":
         kind = {"DELETED": "DROP_TABLE", "ADDED": "NO_DATA_EFFECT"}.get(action, kind)
     elif obj == "COLUMN" and action == "DELETED":
         kind = "DROP_COLUMN"

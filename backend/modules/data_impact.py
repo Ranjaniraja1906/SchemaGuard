@@ -1,4 +1,5 @@
 """Milestone 10: how many real rows does a proposed change affect?"""
+import re
 from decimal import Decimal, InvalidOperation
 
 import pandas as pd
@@ -66,11 +67,11 @@ def analyze_impact(change, df, ref_df=None):
     if kind == "SHRINK_VARCHAR":
         return result(sum(len(_text(v)) > length for v in df[cols[0]].dropna()))
     if kind == "ADD_UNIQUE":
-        present = df.dropna(subset=cols)[cols].astype(str)
+        present = df.dropna(subset=cols)[cols].apply(lambda s: s.map(_text))
         return result(int(present.duplicated(keep=False).sum()))
     if kind == "SET_PRIMARY_KEY":
         empty = df[cols].isna().any(axis=1)
-        repeated = df[cols].astype(str).duplicated(keep=False)
+        repeated = df[cols].apply(lambda s: s.map(_text)).duplicated(keep=False)
         return result(int((empty | repeated).sum()), note="Rows with empty or repeated key values")
     if kind == "DROP_COLUMN":
         return result(int(df[cols[0]].notna().sum()))
@@ -83,14 +84,15 @@ def analyze_impact(change, df, ref_df=None):
         except (TypeError, ValueError):
             return unavailable("Column has values that are not whole numbers")
     if kind == "TIMESTAMP_TO_DATE":
-        times = [str(v)[11:19] for v in df[cols[0]].dropna()]
-        return result(sum(t not in ("", "00:00:00") for t in times),
+        times = [re.search(r"[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)", str(v))
+                 for v in df[cols[0]].dropna()]
+        return result(sum(bool(t and re.search("[1-9]", t[1])) for t in times),
                       note="Rows that would lose a time of day")
     if kind == "NARROW_NUMERIC":
         try:
             values = [Decimal(str(v)) for v in df[cols[0]].dropna()]
             step = Decimal(1).scaleb(-change["scale"])
-            if change["precision"] is not None:
+            if change.get("precision") is not None:
                 limit = Decimal(10) ** (change["precision"] - change["scale"])
             else:
                 limit = Decimal(INTEGER_RANGES.get(change.get("new_type"), (0, 2**63 - 1))[1]) + 1
