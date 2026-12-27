@@ -2,7 +2,8 @@
 
 SEVERITY = {"DROP_TABLE": 40, "DROP_COLUMN": 35, "SHRINK_VARCHAR": 25, "SET_PRIMARY_KEY": 25,
             "SET_NOT_NULL": 20, "ADD_UNIQUE": 20, "ADD_REQUIRED_COLUMN": 20,
-            "ADD_FOREIGN_KEY": 20, "NARROW_INTEGER": 20, "NO_DATA_EFFECT": 5}
+            "ADD_FOREIGN_KEY": 20, "NARROW_INTEGER": 20, "NO_DATA_EFFECT": 5,
+            "NARROW_NUMERIC": 25, "TIMESTAMP_TO_DATE": 25}
 
 
 def score_risk(change_type, dependency_count=None, affected_rows=None,

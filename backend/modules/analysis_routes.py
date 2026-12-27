@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from modules.change_analysis import analyze_changes
 from modules.comparison import compare_schemas
+from modules.constraint_changes import add_constraint_changes
 from modules.data_impact import analyze_impact, load_table
 from modules.dependency_analysis import enrich_changes_with_dependencies
 from modules.fetch_data import fetch_table_records_via_rest
@@ -25,6 +26,11 @@ class Change(BaseModel):
     column: Optional[str] = None
     columns: Optional[list[str]] = None
     new_length: Optional[int] = Field(None, gt=0)
+    new_type: Optional[str] = None
+    precision: Optional[int] = Field(None, gt=0)
+    scale: Optional[int] = Field(None, ge=0)
+    ref_table: Optional[str] = None
+    ref_column: Optional[str] = None
 
 
 class RiskInput(BaseModel):
@@ -40,10 +46,13 @@ def analyze(change: Change):
         return {"evidence": "UNAVAILABLE", "note": "new_length is required"}
     try:
         df = load_table(fetch_page, change.table)
+        ref_df = None
+        if change.change_type == "ADD_FOREIGN_KEY" and change.ref_table:
+            ref_df = load_table(fetch_page, change.ref_table)
     except Exception as error:
         print(f"Fetch failed: {error}")
         return {"evidence": "UNAVAILABLE", "note": "Could not read table data"}
-    return analyze_impact(change.model_dump(), df)
+    return analyze_impact(change.model_dump(exclude_none=True), df, ref_df)
 
 
 @router.post("/api/risk/score")
@@ -53,8 +62,12 @@ def risk(data: RiskInput):
 
 
 @router.get("/api/reversibility/check")
-def reversibility(change_type: str, has_backup: bool = False):
-    return check_reversibility(change_type, has_backup)
+def reversibility(change_type: str, has_backup: bool = False,
+                  affected_rows: Optional[int] = None):
+    result = check_reversibility(change_type, has_backup, affected_rows)
+    if affected_rows is not None and result["evidence"] != "UNAVAILABLE":
+        result["evidence"] = "USER-REPORTED"  # the count was not checked by us
+    return result
 
 
 class SQLInput(BaseModel):
@@ -73,5 +86,7 @@ def analyze_sql(payload: SQLInput):
     if not proposed["tables"]:
         # Otherwise every live table would be reported as deleted
         raise HTTPException(status_code=400, detail="No CREATE TABLE statement could be parsed")
-    comparison = enrich_changes_with_dependencies(compare_schemas(original, proposed), original)
-    return analyze_changes(comparison, fetch_table_records_via_rest)
+    comparison = add_constraint_changes(compare_schemas(original, proposed),
+                                        original, proposed, payload.sql)
+    comparison = enrich_changes_with_dependencies(comparison, original)
+    return analyze_changes(comparison, fetch_table_records_via_rest, schema=original)

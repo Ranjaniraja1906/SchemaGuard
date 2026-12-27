@@ -26,6 +26,8 @@ import {
 } from "./services/api";
 import Member2Answer from "./Member2Answer";
 
+import CompareDatasets from "./CompareDatasets";
+
 const DEFAULT_PROPOSED_SQL = `CREATE TABLE departments (
     dept_id INT PRIMARY KEY,
     dept_name VARCHAR(150) UNIQUE NOT NULL,
@@ -68,6 +70,7 @@ const RISK_STYLES = {
   HIGH: "bg-orange-500/20 text-orange-300 border-orange-500/40",
   MEDIUM: "bg-amber-500/20 text-amber-300 border-amber-500/40",
   LOW: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+  UNKNOWN: "bg-slate-500/20 text-slate-300 border-slate-500/40",
 };
 
 export default function App() {
@@ -144,7 +147,7 @@ export default function App() {
     }
   };
 
-  const tabs = [
+  const tabs = [ { id: "datasets", label: "Compare Datasets", icon: GitCompare },
     { id: "dashboard", label: "Dashboard", icon: Database },
     { id: "data", label: "Data Explorer", icon: Table2 },
     { id: "compare", label: "Schema Compare", icon: GitCompare },
@@ -778,7 +781,8 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
-      </main>
+      {activeTab === "datasets" && <CompareDatasets />}
+</main>
     </div>
   );
 }
