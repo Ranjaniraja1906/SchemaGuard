@@ -71,8 +71,9 @@ export default function CompareDatasets({ autoEdit = false }) {
 
   return (
     <div className="space-y-5 text-sm">
-      <p className="text-slate-400">{autoEdit ? "Edit the data here, save and compare." : "Edit here or upload a CSV, then compare."} Supabase is never changed.</p>
-      <div className="grid md:grid-cols-2 gap-4">
+      <p className="text-slate-400">{autoEdit ? "Edit the data here, save and compare." : "Download the CSV, change it, upload it and compare."} Supabase is never changed.</p>
+      {!(autoEdit && draft) && (
+<div className="grid md:grid-cols-2 gap-4">
         <div className={box}>
           <p className="font-semibold text-white text-base">1. Old dataset</p>
           <p className="text-slate-300">{isSaved ? "Your last saved dataset" : "Current employees data in Supabase"}</p>
@@ -87,7 +88,7 @@ export default function CompareDatasets({ autoEdit = false }) {
             <>
               <p className="text-emerald-300">{baseline.records.length.toLocaleString()} rows loaded</p>
               <div className="flex flex-wrap gap-2">
-                {<button disabled={Boolean(draft)} onClick={() => { clearMessages(); startEdit(baseline); }} className={primary}>Edit</button>}
+                {autoEdit && <button disabled={(autoEdit && Boolean(draft))} onClick={() => { clearMessages(); startEdit(baseline); }} className={primary}>Edit</button>}
                 <button onClick={() => downloadCsv(baseline, `${TABLE}.csv`)} className={button}>Download as CSV</button>
               </div>
             </>
@@ -97,9 +98,9 @@ export default function CompareDatasets({ autoEdit = false }) {
         <div className={box}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-semibold text-white text-base">2. New dataset (modified)</p>
-            <span className={`px-3 py-1 rounded-full border text-xs ${working && !draft
+            <span className={`px-3 py-1 rounded-full border text-xs ${working && !(autoEdit && draft)
               ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40" : "bg-slate-500/15 text-slate-300 border-slate-500/40"}`}>
-              {draft ? "Unsaved edits" : working ? "Ready to compare" : "Not ready"}
+              {autoEdit && draft ? "Unsaved edits" : working ? "Ready to compare" : "Not ready"}
             </span>
           </div>
           {working ? (
@@ -111,7 +112,7 @@ export default function CompareDatasets({ autoEdit = false }) {
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
-                {<button disabled={!baseline || Boolean(draft)} onClick={() => { clearMessages(); startEdit(working); }} className={primary}>Edit</button>}
+                {autoEdit && <button disabled={!baseline || (autoEdit && Boolean(draft))} onClick={() => { clearMessages(); startEdit(working); }} className={primary}>Edit</button>}
                 <button onClick={() => downloadCsv(working, `${TABLE}_modified.csv`)} className={button}>Download as CSV</button>
                 <button onClick={clearNew} className={button}>Clear</button>
               </div>
@@ -125,11 +126,12 @@ export default function CompareDatasets({ autoEdit = false }) {
           </label>
         </div>
       </div>
+)}
 
-      {draft && baseline && <DataEditor onSaved={() => { setError(""); setMessage("Changes saved. The new dataset is ready to compare."); }} />}
+      {autoEdit && draft && baseline && <DataEditor onSaved={() => { setError(""); setMessage("Changes saved. The new dataset is ready to compare."); }} />}
 
       <div className="flex flex-wrap items-center gap-4">
-        <button onClick={run} disabled={!baseline || !working || Boolean(draft)}
+        <button onClick={run} disabled={!baseline || !working || (autoEdit && Boolean(draft))}
           className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 font-semibold text-white disabled:opacity-40 cursor-pointer">
           3. Compare
         </button>
