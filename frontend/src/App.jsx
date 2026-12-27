@@ -27,6 +27,8 @@ import {
 import Member2Answer from "./Member2Answer";
 
 import CompareDatasets from "./CompareDatasets";
+import ModifiedExplorer from "./ModifiedExplorer";
+import { layoutGraph } from "./graphLayout";
 
 const DEFAULT_PROPOSED_SQL = `CREATE TABLE departments (
     dept_id INT PRIMARY KEY,
@@ -93,6 +95,8 @@ export default function App() {
   const [comparing, setComparing] = useState(false);
   const [decisions, setDecisions] = useState({});
   const [expandedChange, setExpandedChange] = useState(null);
+  const [dataSource, setDataSource] = useState("original");
+  const [tableError, setTableError] = useState("");
 
   const loadOverview = async () => {
     setLoading(true);
@@ -122,11 +126,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === "data") {
-      fetchTableRecords(selectedTable, pageSize, page * pageSize)
-        .then(setTableData)
-        .catch((err) => setError(err?.response?.data?.detail || err.message));
-    }
+    if (activeTab !== "data") return;
+    let ignore = false; // a slow earlier reply must not replace a newer one
+    fetchTableRecords(selectedTable, pageSize, page * pageSize)
+      .then((data) => {
+        if (ignore) return;
+        setTableData(data);
+        setTableError("");
+      })
+      .catch((err) => {
+        if (!ignore) setTableError(err?.response?.data?.detail || err.message);
+      });
+    return () => {
+      ignore = true;
+    };
   }, [activeTab, selectedTable, page]);
 
   const handleCompare = async () => {
@@ -147,8 +160,8 @@ export default function App() {
     }
   };
 
-  const tabs = [ { id: "datasets", label: "Compare Datasets", icon: GitCompare },
-    { id: "dashboard", label: "Dashboard", icon: Database },
+  const tabs = [ 
+    { id: "datasets", label: "Compare Datasets", icon: GitCompare }, { id: "edit", label: "Edit & Compare", icon: Table2 }, { id: "dashboard", label: "Dashboard", icon: Database },
     { id: "data", label: "Data Explorer", icon: Table2 },
     { id: "compare", label: "Schema Compare", icon: GitCompare },
     { id: "graph", label: "Dependency Graph", icon: Network },
@@ -194,7 +207,7 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="flex items-center gap-1.5 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800">
+          <nav className="flex flex-wrap items-center gap-1.5 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -270,10 +283,10 @@ export default function App() {
                     value:
                       connInfo?.status === "connected"
                         ? "LIVE (HTTP 200)"
-                        : "Connecting...",
+                        : loading ? "Connecting..." : "Unavailable",
                     sub: connInfo?.postgresql_readonly?.read_only_enforced
                       ? "Read-Only Enforced"
-                      : "Checking...",
+                      : loading ? "Checking..." : "Not confirmed",
                     accent:
                       "from-emerald-500/20 to-teal-500/5 border-emerald-500/30",
                   },
@@ -396,6 +409,9 @@ export default function App() {
                     <button
                       key={tname}
                       onClick={() => {
+                        if (tname === selectedTable) return;
+                        setTableData(null);
+                        setTableError("");
                         setSelectedTable(tname);
                         setPage(0);
                       }}
@@ -409,7 +425,7 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                {tableData && (
+                {dataSource === "original" && tableData && (
                   <div className="flex items-center gap-3 text-sm text-slate-300">
                     <span>
                       Showing{" "}
@@ -441,9 +457,27 @@ export default function App() {
                 )}
               </div>
 
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                {[["original", "Original Supabase Data"], ["modified", "Modified Dataset"]].map(([id, label]) => (
+                  <button
+                    key={id}
+                    onClick={() => setDataSource(id)}
+                    className={`px-4 py-2 rounded-xl border cursor-pointer ${dataSource === id ? "bg-indigo-600 border-indigo-400 text-white" : "bg-slate-900 border-slate-800 text-slate-300"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="text-slate-400">
+                  Viewing: {selectedTable} · {dataSource === "original" ? "live Supabase data" : "your working copy"}
+                </span>
+              </div>
+
+              {dataSource === "modified" ? (
+                <ModifiedExplorer key={selectedTable} table={selectedTable} onEdit={() => setActiveTab("datasets")} />
+              ) : (
               <div className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto">
                 {tableData?.records?.length > 0 ? (
-                  <table className="w-full text-left text-sm">
+                  <table className="w-full text-left text-sm whitespace-nowrap">
                     <thead className="bg-slate-950/90 text-xs uppercase text-slate-400 border-b border-slate-800">
                       <tr>
                         {Object.keys(tableData.records[0]).map((col) => (
@@ -482,10 +516,17 @@ export default function App() {
                   </table>
                 ) : (
                   <div className="p-10 text-center text-slate-400">
-                    Loading table records...
+                    {tableError ? (
+                      <span className="text-rose-300">Could not load {selectedTable}: {tableError}</span>
+                    ) : tableData ? (
+                      "This table has no rows."
+                    ) : (
+                      "Loading table records..."
+                    )}
                   </div>
                 )}
               </div>
+              )}
             </motion.div>
           )}
 
@@ -577,7 +618,7 @@ export default function App() {
                           initial={{ opacity: 0, x: -12 }}
                           animate={{ opacity: 1, x: 0 }}
                           transition={{ delay: idx * 0.04 }}
-                          className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 transition"
+                          className={`p-5 rounded-2xl bg-slate-900/80 border border-slate-800 border-l-4 hover:border-slate-700 transition ${chg.risk_level === "CRITICAL" ? "border-l-rose-500" : chg.flag_color === "GREEN" ? "border-l-emerald-500" : chg.flag_color === "RED" ? "border-l-rose-400" : "border-l-amber-400"}`}
                         >
                           <div
                             onClick={() =>
@@ -596,7 +637,7 @@ export default function App() {
                                 {chg.change_type}
                               </span>
                               <div>
-                                <p className="font-semibold text-white text-sm">
+                                <p className="font-semibold text-white text-sm break-all">
                                   {chg.object_name}{" "}
                                   <span className="text-xs font-normal text-slate-400">
                                     ({chg.object_type})
@@ -745,7 +786,8 @@ export default function App() {
                   </h2>
                   <p className="text-xs text-slate-400">
                     Drag nodes, zoom in/out, and inspect Foreign Key &amp; View
-                    impact chains. Animated lines show View dependencies.
+                    impact chains. <span className="text-sky-300">Blue solid lines are foreign keys.</span>{" "}
+                    <span className="text-purple-300">Purple moving lines are view dependencies.</span>
                   </p>
                 </div>
                 {depGraph && (
@@ -757,12 +799,15 @@ export default function App() {
                 )}
               </div>
 
-              <div className="h-[520px] rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden shadow-2xl">
+              <div className="h-[70vh] min-h-[520px] rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden shadow-2xl">
                 {depGraph?.react_flow ? (
                   <ReactFlow
-                    nodes={depGraph.react_flow.nodes}
-                    edges={depGraph.react_flow.edges}
+                    key={depGraph.edge_count}
+                    defaultNodes={layoutGraph(depGraph.react_flow).nodes}
+                    defaultEdges={layoutGraph(depGraph.react_flow).edges}
                     fitView
+                    fitViewOptions={{ padding: 0.25 }}
+                    minZoom={0.2}
                   >
                     <Background color="#1e293b" gap={20} />
                     <Controls />
@@ -781,7 +826,8 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
-      {activeTab === "datasets" && <CompareDatasets />}
+      {activeTab === "datasets" && <CompareDatasets key="datasets" />}
+      {activeTab === "edit" && <CompareDatasets key="edit" autoEdit />}
 </main>
     </div>
   );
