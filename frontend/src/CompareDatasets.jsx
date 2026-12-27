@@ -1,236 +1,143 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchTableRecords } from "./services/api";
+import DataEditor from "./DataEditor";
+import { TABLE, loadBaseline, reset, saveAsCurrent, setStore, startEdit, useDataset } from "./datasetStore";
+import { compare, diff, downloadCsv, errorText, parseCsv } from "./datasetUtils";
 
-const STORE = "currentDataset";
-const TABLE = "employees";
-
-function errorText(err) {
-  if (err?.response) return err.response.data?.detail || `Server error ${err.response.status}.`;
-  if (err?.request) return "No reply from the backend. Is it running?";
-  return err?.message || "Something went wrong.";
-}
-
-// Browser storage can be blocked or full, so every access is guarded
-function readSaved() {
-  try {
-    const text = localStorage.getItem(STORE);
-    if (!text) return null;
-    return text.startsWith("{") ? JSON.parse(text) : parseCsv(text);
-  } catch {
-    return null;
-  }
-}
-
-// Reads CSV text, including quoted commas and line breaks
-function parseCsv(text) {
-  const rows = [];
-  let row = [], cell = "", quoted = false;
-  const s = text.replace(/^\uFEFF/, "");
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (quoted) {
-      if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; }
-      else if (c === '"') quoted = false;
-      else cell += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
-    else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
-    else if (c !== "\r") cell += c;
-  }
-  if (quoted) throw new Error("The CSV file has an unclosed quote.");
-  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
-  const [columns = [], ...body] = rows.filter((r) => r.some((v) => v !== ""));
-  if (!columns.length || !body.length) throw new Error("The CSV file has no data rows.");
-  if (columns.some((c) => !c.trim()) || new Set(columns).size !== columns.length)
-    throw new Error("The CSV file has empty or repeated column names.");
-  const bad = body.findIndex((r) => r.length !== columns.length);
-  if (bad !== -1) throw new Error(`Data row ${bad + 1} has the wrong number of values.`);
-  // Removes the apostrophe that the download adds in front of formula-like text
-  const plain = (v) => v.replace(/^'(?=[=+\-@\t\r])/, "");
-  return {
-    columns,
-    records: body.map((r) => Object.fromEntries(columns.map((c, i) => [c, plain(r[i])]))),
-  };
-}
-
-// Treats 100 and 100.00 as equal
-function same(a, b) {
-  const number = /^-?\d+(\.\d+)?$/;
-  return a === b || (number.test(a) && number.test(b) && Number(a) === Number(b));
-}
-
-// Loads every row of a Supabase table, 500 at a time
-async function loadTable(table) {
-  const rows = [];
-  let total = 0;
-  do {
-    const page = await fetchTableRecords(table, 500, rows.length);
-    total = page.total_rows;
-    if (!page.records.length) break;
-    rows.push(...page.records);
-  } while (rows.length < total);
-  if (rows.length !== total) throw new Error("Not all rows could be loaded.");
-  return {
-    columns: Object.keys(rows[0] || {}),
-    records: rows.map((r) =>
-      Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v === null ? "" : String(v)])),
-    ),
-  };
-}
-
-function toCsv({ columns, records }) {
-  const cell = (value) => {
-    // Stops a spreadsheet from running a value as a formula
-    const v = /^[=+\-@\t\r]/.test(value) && !/^-?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
-    return /[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
-  };
-  return [columns, ...records.map((r) => columns.map((c) => r[c]))]
-    .map((row) => row.map(cell).join(","))
-    .join("\n");
-}
-
-function compare(oldData, newData, key) {
-  const index = (data) => {
-    const map = new Map();
-    for (const r of data.records) {
-      if (r[key] === "" || map.has(r[key]))
-        throw new Error(`Column "${key}" has empty or repeated values.`);
-      map.set(r[key], r);
-    }
-    return map;
-  };
-  const before = index(oldData);
-  const after = index(newData);
-  const shared = oldData.columns.filter((c) => c !== key && newData.columns.includes(c));
-  const changed = [];
-  for (const [id, row] of before) {
-    if (!after.has(id)) continue;
-    for (const c of shared)
-      if (!same(row[c], after.get(id)[c])) changed.push([id, c, row[c], after.get(id)[c]]);
-  }
-  return {
-    added: [...after.keys()].filter((id) => !before.has(id)),
-    deleted: [...before.keys()].filter((id) => !after.has(id)),
-    changed,
-    addedColumns: newData.columns.filter((c) => !oldData.columns.includes(c)),
-    removedColumns: oldData.columns.filter((c) => !newData.columns.includes(c)),
-  };
-}
-
-export default function CompareDatasets() {
-  const [saved] = useState(readSaved);
-  const [isSaved, setIsSaved] = useState(Boolean(saved));
-  const [oldData, setOldData] = useState(saved);
-  const [newData, setNewData] = useState(null);
-  const [result, setResult] = useState(null);
+export default function CompareDatasets({ autoEdit = false }) {
+  const { baseline, isSaved, loading, loadError, working, source, draft } = useDataset();
+  const [outcome, setOutcome] = useState(null);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   const fileInput = useRef(null);
   const key = "id";
 
+  useEffect(() => { loadBaseline(); }, []);
   useEffect(() => {
-    if (saved) return;
-    loadTable(TABLE).then(setOldData).catch((err) => setError(errorText(err)));
-  }, [saved]);
+    if (autoEdit && baseline && !draft) startEdit(working ?? baseline);
+  }, [autoEdit, baseline]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const clearNew = () => {
-    setNewData(null);
-    setResult(null);
+  // A result is shown only while both datasets are still the ones compared
+  const result = outcome && outcome.old === baseline && outcome.new === working ? outcome.data : null;
+  const summary = baseline && working && working.columns.includes(key) ? diff(baseline, working, key) : null;
+
+  const clearMessages = () => {
     setError("");
+    setMessage("");
+  };
+  const clearNew = () => {
+    clearMessages();
+    setStore({ working: null, source: "" });
     if (fileInput.current) fileInput.current.value = "";
   };
 
   const upload = async (e) => {
     const file = e.target.files[0];
-    setNewData(null);
-    setResult(null);
-    setError("");
     if (!file) return;
+    clearMessages();
     try {
       if (!file.name.toLowerCase().endsWith(".csv")) throw new Error("Choose a .csv file.");
-      setNewData(parseCsv(await file.text()));
+      const data = parseCsv(await file.text());
+      setStore({ working: data, source: `Uploaded file: ${file.name}`, draft: null });
+      setMessage("File loaded. It is ready to compare.");
     } catch (err) {
+      clearNew();
       setError(errorText(err));
     }
-  };
-
-  const save = () => {
-    const data = newData;
-    clearNew();
-    setOldData(data);
-    try {
-      localStorage.setItem(STORE, JSON.stringify(data));
-      setIsSaved(true);
-    } catch {
-      setIsSaved(false);
-      try { localStorage.removeItem(STORE); } catch { /* storage is blocked */ }
-      setError("The browser could not save this file. It is kept only until you leave this screen.");
-    }
-  };
-
-  const reset = async () => {
-    try { localStorage.removeItem(STORE); } catch { /* storage is blocked */ }
-    clearNew();
-    setIsSaved(false);
-    setOldData(null);
-    try {
-      setOldData(await loadTable(TABLE));
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-
-  const download = () => {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([toCsv(oldData)], { type: "text/csv" }));
-    link.download = `${TABLE}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
+    e.target.value = "";
   };
 
   const run = () => {
+    clearMessages();
     try {
-      if (!newData.columns.includes(key))
-        throw new Error(`The new file needs the ID column "${key}".`);
-      setResult(compare(oldData, newData, key));
-      setError("");
+      if (!working.columns.includes(key)) throw new Error(`The new dataset needs the ID column "${key}".`);
+      setOutcome({ old: baseline, new: working, data: compare(baseline, working, key) });
     } catch (err) {
-      setResult(null);
+      setOutcome(null);
       setError(err.message);
     }
   };
 
-  const box = "p-5 rounded-2xl bg-slate-900/70 border border-slate-800";
+  const save = () => {
+    clearMessages();
+    if (saveAsCurrent()) setMessage("Saved as the current dataset in this browser.");
+    else setError("The browser could not save it. It is kept only until you refresh the page.");
+  };
+
+  const box = "p-5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-3";
+  const button = "px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 text-cyan-300 cursor-pointer disabled:opacity-40";
+  const primary = "px-4 py-2 rounded-xl bg-cyan-700 text-white font-semibold cursor-pointer disabled:opacity-40";
   const list = (items) =>
     items.length ? items.slice(0, 30).join(", ") + (items.length > 30 ? " ..." : "") : "None";
 
   return (
     <div className="space-y-5 text-sm">
+      <p className="text-slate-400">{autoEdit ? "Edit the data here, save and compare." : "Edit here or upload a CSV, then compare."} Supabase is never changed.</p>
       <div className="grid md:grid-cols-2 gap-4">
         <div className={box}>
-          <p className="font-semibold text-white text-base mb-3">1. Old dataset (current)</p>
+          <p className="font-semibold text-white text-base">1. Old dataset</p>
           <p className="text-slate-300">{isSaved ? "Your last saved dataset" : "Current employees data in Supabase"}</p>
-          {!oldData && !error && <p className="text-slate-400 mt-3">Loading rows...</p>}
-          {oldData && (
-            <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
-              <span className="text-emerald-300">{oldData.records.length.toLocaleString()} rows loaded</span>
-              <button onClick={download} className="underline text-cyan-300 cursor-pointer">Download as CSV</button>
+          {loading && <p className="text-slate-400">Loading rows... this can take a moment.</p>}
+          {loadError && (
+            <div className="space-y-2">
+              <p className="text-rose-300">Could not load the data: {loadError}</p>
+              <button onClick={() => loadBaseline(true)} className={button}>Retry</button>
             </div>
+          )}
+          {baseline && (
+            <>
+              <p className="text-emerald-300">{baseline.records.length.toLocaleString()} rows loaded</p>
+              <div className="flex flex-wrap gap-2">
+                {<button disabled={Boolean(draft)} onClick={() => { clearMessages(); startEdit(baseline); }} className={primary}>Edit</button>}
+                <button onClick={() => downloadCsv(baseline, `${TABLE}.csv`)} className={button}>Download as CSV</button>
+              </div>
+            </>
           )}
         </div>
 
         <div className={box}>
-          <p className="font-semibold text-white text-base mb-3">2. New dataset (modified CSV)</p>
-          <input ref={fileInput} type="file" accept=".csv" disabled={!oldData} onChange={upload} className="cursor-pointer" />
-          {newData && <p className="text-emerald-300 mt-3">{newData.records.length.toLocaleString()} rows in file</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-semibold text-white text-base">2. New dataset (modified)</p>
+            <span className={`px-3 py-1 rounded-full border text-xs ${working && !draft
+              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40" : "bg-slate-500/15 text-slate-300 border-slate-500/40"}`}>
+              {draft ? "Unsaved edits" : working ? "Ready to compare" : "Not ready"}
+            </span>
+          </div>
+          {working ? (
+            <>
+              <p className="text-slate-300 break-all">{source} · {working.records.length.toLocaleString()} rows</p>
+              {summary && (
+                <p className="text-amber-300">
+                  {summary.cells} cells changed in {summary.changed.size} rows · {summary.added.size} added · {summary.deleted.length} deleted
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {<button disabled={!baseline || Boolean(draft)} onClick={() => { clearMessages(); startEdit(working); }} className={primary}>Edit</button>}
+                <button onClick={() => downloadCsv(working, `${TABLE}_modified.csv`)} className={button}>Download as CSV</button>
+                <button onClick={clearNew} className={button}>Clear</button>
+              </div>
+            </>
+          ) : (
+            <p className="text-slate-400">{autoEdit ? "Click Edit, change the values and save." : "Download the old dataset, change it, then upload it below."}</p>
+          )}
+          <label className={autoEdit ? "hidden" : "block text-slate-400"}>
+            Upload a CSV file
+            <input ref={fileInput} type="file" accept=".csv" disabled={!baseline} onChange={upload} className="block mt-1 cursor-pointer text-slate-200" />
+          </label>
         </div>
       </div>
 
-      <button onClick={run} disabled={!oldData || !newData}
-        className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 font-semibold text-white disabled:opacity-40 cursor-pointer">
-        3. Compare
-      </button>
+      {draft && baseline && <DataEditor onSaved={() => { setError(""); setMessage("Changes saved. The new dataset is ready to compare."); }} />}
 
-      {result && <button onClick={save} className="mr-4 px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer">4. Save as current dataset</button>} <button onClick={reset} className="underline text-cyan-300 cursor-pointer">Reset to Supabase data</button> {error && <p className="text-rose-300">{error}</p>}
+      <div className="flex flex-wrap items-center gap-4">
+        <button onClick={run} disabled={!baseline || !working || Boolean(draft)}
+          className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 font-semibold text-white disabled:opacity-40 cursor-pointer">
+          3. Compare
+        </button>
+        {result && <button onClick={save} className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer">4. Save as current dataset</button>}
+        <button onClick={() => { clearMessages(); reset(); }} className="underline text-cyan-300 cursor-pointer">Reset to Supabase data</button>
+      </div>
+      {message && <p className="text-emerald-300">{message}</p>}
+      {error && <p className="text-rose-300">{error}</p>}
 
       {result && (
         <>
