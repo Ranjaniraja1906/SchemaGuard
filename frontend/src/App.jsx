@@ -27,6 +27,7 @@ import {
 import Member2Answer from "./Member2Answer";
 
 import CompareDatasets from "./CompareDatasets";
+import EditCompare from "./EditCompare";
 
 const DEFAULT_PROPOSED_SQL = `CREATE TABLE departments (
     dept_id INT PRIMARY KEY,
@@ -147,7 +148,7 @@ export default function App() {
     }
   };
 
-  const tabs = [ { id: "datasets", label: "Compare Datasets", icon: GitCompare },
+  const tabs = [ { id: "datasets", label: "Compare Datasets", icon: GitCompare }, { id: "edit", label: "Edit & Compare", icon: Table2 },
     { id: "dashboard", label: "Dashboard", icon: Database },
     { id: "data", label: "Data Explorer", icon: Table2 },
     { id: "compare", label: "Schema Compare", icon: GitCompare },
@@ -782,6 +783,7 @@ export default function App() {
           )}
         </AnimatePresence>
       {activeTab === "datasets" && <CompareDatasets />}
+      {activeTab === "edit" && <EditCompare />}
 </main>
     </div>
   );
