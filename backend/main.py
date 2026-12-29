@@ -136,5 +136,3 @@ app.include_router(analysis_router)
 from modules.primary_key_routes import router as primary_key_router
 app.include_router(primary_key_router)
 
-from modules.primary_key_routes import router as primary_key_router
-app.include_router(primary_key_router)
