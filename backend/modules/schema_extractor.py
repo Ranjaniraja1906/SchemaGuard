@@ -293,7 +293,7 @@ def parse_sql_to_schema(sql_text: str) -> dict:
 
                     elif isinstance(item, exp.PrimaryKey):
                         for pk_col in item.expressions:
-                            pk_name = pk_col.name.lower()
+                            pk_name = pk_col.find(exp.Identifier).name.lower()
                             if pk_name not in tinfo["primary_keys"]:
                                 tinfo["primary_keys"].append(pk_name)
                             if pk_name in tinfo["columns"]:
