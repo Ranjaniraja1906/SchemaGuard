@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ReactFlow, Background, Controls, MiniMap } from "@xyflow/react";
 import {
   ShieldCheck,
   Database,
@@ -16,6 +15,8 @@ import {
   Clock,
   Sparkles,
   Play,
+  Sun,
+  Moon,
 } from "lucide-react";
 import {
   testConnection,
@@ -25,10 +26,9 @@ import {
   compareLiveWithSql,
 } from "./services/api";
 import Member2Answer from "./Member2Answer";
-
 import CompareDatasets from "./CompareDatasets";
 import ModifiedExplorer from "./ModifiedExplorer";
-import { layoutGraph } from "./graphLayout";
+import DependencyGraph from "./DependencyGraph";
 
 const DEFAULT_PROPOSED_SQL = `CREATE TABLE departments (
     dept_id INT PRIMARY KEY,
@@ -76,6 +76,7 @@ const RISK_STYLES = {
 };
 
 export default function App() {
+  const [theme, setTheme] = useState("light");
   const [activeTab, setActiveTab] = useState("dashboard");
   const [connInfo, setConnInfo] = useState(null);
   const [liveSchema, setLiveSchema] = useState(null);
@@ -160,8 +161,10 @@ export default function App() {
     }
   };
 
-  const tabs = [ 
-    { id: "datasets", label: "Compare Datasets", icon: GitCompare }, { id: "edit", label: "Edit & Compare", icon: Table2 }, { id: "dashboard", label: "Dashboard", icon: Database },
+  const tabs = [
+    { id: "datasets", label: "Compare Datasets", icon: GitCompare },
+    { id: "edit", label: "Edit & Compare", icon: Table2 },
+    { id: "dashboard", label: "Dashboard", icon: Database },
     { id: "data", label: "Data Explorer", icon: Table2 },
     { id: "compare", label: "Schema Compare", icon: GitCompare },
     { id: "graph", label: "Dependency Graph", icon: Network },
@@ -172,7 +175,10 @@ export default function App() {
     : ["departments", "employees", "projects"];
 
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-100 relative overflow-hidden">
+    <div
+      data-theme={theme}
+      className="min-h-screen bg-[#070b14] text-slate-100 relative overflow-hidden"
+    >
       {/* Animated ambient background glow */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <motion.div
@@ -239,15 +245,37 @@ export default function App() {
             })}
           </nav>
 
-          <button
-            onClick={loadOverview}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${loading ? "animate-spin text-cyan-400" : ""}`}
-            />
-            Sync Live DB
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() =>
+                setTheme((t) => (t === "light" ? "dark" : "light"))
+              }
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
+              title="Switch Bright / Dark Mode"
+            >
+              {theme === "light" ? (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-indigo-400" />
+                  Dark
+                </>
+              ) : (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  Bright
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={loadOverview}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? "animate-spin text-cyan-400" : ""}`}
+              />
+              Sync Live DB
+            </button>
+          </div>
         </div>
       </header>
 
@@ -283,10 +311,14 @@ export default function App() {
                     value:
                       connInfo?.status === "connected"
                         ? "LIVE (HTTP 200)"
-                        : loading ? "Connecting..." : "Unavailable",
+                        : loading
+                          ? "Connecting..."
+                          : "Unavailable",
                     sub: connInfo?.postgresql_readonly?.read_only_enforced
                       ? "Read-Only Enforced"
-                      : loading ? "Checking..." : "Not confirmed",
+                      : loading
+                        ? "Checking..."
+                        : "Not confirmed",
                     accent:
                       "from-emerald-500/20 to-teal-500/5 border-emerald-500/30",
                   },
@@ -458,7 +490,10 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                {[["original", "Original Supabase Data"], ["modified", "Modified Dataset"]].map(([id, label]) => (
+                {[
+                  ["original", "Original Supabase Data"],
+                  ["modified", "Modified Dataset"],
+                ].map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => setDataSource(id)}
@@ -468,64 +503,73 @@ export default function App() {
                   </button>
                 ))}
                 <span className="text-slate-400">
-                  Viewing: {selectedTable} · {dataSource === "original" ? "live Supabase data" : "your working copy"}
+                  Viewing: {selectedTable} ·{" "}
+                  {dataSource === "original"
+                    ? "live Supabase data"
+                    : "your working copy"}
                 </span>
               </div>
 
               {dataSource === "modified" ? (
-                <ModifiedExplorer key={selectedTable} table={selectedTable} onEdit={() => setActiveTab("datasets")} />
+                <ModifiedExplorer
+                  key={selectedTable}
+                  table={selectedTable}
+                  onEdit={() => setActiveTab("datasets")}
+                />
               ) : (
-              <div className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto">
-                {tableData?.records?.length > 0 ? (
-                  <table className="w-full text-left text-sm whitespace-nowrap">
-                    <thead className="bg-slate-950/90 text-xs uppercase text-slate-400 border-b border-slate-800">
-                      <tr>
-                        {Object.keys(tableData.records[0]).map((col) => (
-                          <th key={col} className="px-4 py-3 font-semibold">
-                            {col}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/70">
-                      {tableData.records.map((row, idx) => (
-                        <motion.tr
-                          key={idx}
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ delay: idx * 0.015 }}
-                          className="hover:bg-slate-800/40 transition"
-                        >
-                          {Object.values(row).map((val, cIdx) => (
-                            <td
-                              key={cIdx}
-                              className="px-4 py-2.5 text-slate-200 font-mono text-xs"
-                            >
-                              {val === null ? (
-                                <span className="text-rose-400 italic">
-                                  NULL
-                                </span>
-                              ) : (
-                                String(val)
-                              )}
-                            </td>
+                <div className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto">
+                  {tableData?.records?.length > 0 ? (
+                    <table className="w-full text-left text-sm whitespace-nowrap">
+                      <thead className="bg-slate-950/90 text-xs uppercase text-slate-400 border-b border-slate-800">
+                        <tr>
+                          {Object.keys(tableData.records[0]).map((col) => (
+                            <th key={col} className="px-4 py-3 font-semibold">
+                              {col}
+                            </th>
                           ))}
-                        </motion.tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : (
-                  <div className="p-10 text-center text-slate-400">
-                    {tableError ? (
-                      <span className="text-rose-300">Could not load {selectedTable}: {tableError}</span>
-                    ) : tableData ? (
-                      "This table has no rows."
-                    ) : (
-                      "Loading table records..."
-                    )}
-                  </div>
-                )}
-              </div>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {tableData.records.map((row, idx) => (
+                          <motion.tr
+                            key={idx}
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ delay: idx * 0.015 }}
+                            className="hover:bg-slate-800/40 transition"
+                          >
+                            {Object.values(row).map((val, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="px-4 py-2.5 text-slate-200 font-mono text-xs"
+                              >
+                                {val === null ? (
+                                  <span className="text-rose-400 italic">
+                                    NULL
+                                  </span>
+                                ) : (
+                                  String(val)
+                                )}
+                              </td>
+                            ))}
+                          </motion.tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="p-10 text-center text-slate-400">
+                      {tableError ? (
+                        <span className="text-rose-300">
+                          Could not load {selectedTable}: {tableError}
+                        </span>
+                      ) : tableData ? (
+                        "This table has no rows."
+                      ) : (
+                        "Loading table records..."
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </motion.div>
           )}
@@ -691,7 +735,7 @@ export default function App() {
                                 </div>
 
                                 <Member2Answer change={chg} />
-{chg.dependencies && (
+                                {chg.dependencies && (
                                   <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30">
                                     <span className="text-indigo-300 font-semibold">
                                       NetworkX Impact (
@@ -777,58 +821,34 @@ export default function App() {
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
-              className="space-y-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-semibold text-white">
-                    Live NetworkX Dependency Graph (React Flow)
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Drag nodes, zoom in/out, and inspect Foreign Key &amp; View
-                    impact chains. <span className="text-sky-300">Blue solid lines are foreign keys.</span>{" "}
-                    <span className="text-purple-300">Purple moving lines are view dependencies.</span>
-                  </p>
-                </div>
-                {depGraph && (
-                  <span className="text-xs px-3 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                    {depGraph.node_count} Nodes • {depGraph.edge_count}{" "}
-                    Dependencies •{" "}
-                    {depGraph.has_cycles ? "Cycles Detected" : "Acyclic (DAG)"}
-                  </span>
-                )}
-              </div>
-
-              <div className="h-[70vh] min-h-[520px] rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden shadow-2xl">
-                {depGraph?.react_flow ? (
-                  <ReactFlow
-                    key={depGraph.edge_count}
-                    defaultNodes={layoutGraph(depGraph.react_flow).nodes}
-                    defaultEdges={layoutGraph(depGraph.react_flow).edges}
-                    fitView
-                    fitViewOptions={{ padding: 0.25 }}
-                    minZoom={0.2}
-                  >
-                    <Background color="#1e293b" gap={20} />
-                    <Controls />
-                    <MiniMap
-                      nodeColor="#38bdf8"
-                      maskColor="rgba(7, 11, 20, 0.8)"
-                      style={{ background: "#0f172a" }}
-                    />
-                  </ReactFlow>
-                ) : (
-                  <div className="h-full flex items-center justify-center text-slate-400">
-                    Loading live dependency graph...
-                  </div>
-                )}
-              </div>
+              <DependencyGraph
+                depGraph={depGraph}
+                liveSchema={liveSchema}
+                theme={theme}
+              />
             </motion.div>
           )}
         </AnimatePresence>
-      {activeTab === "datasets" && <CompareDatasets key="datasets" />}
-      {activeTab === "edit" && <CompareDatasets key="edit" autoEdit />}
-</main>
+
+        {activeTab === "datasets" && (
+          <CompareDatasets
+            key="datasets"
+            liveSchema={liveSchema}
+            depGraph={depGraph}
+            comparison={comparison}
+          />
+        )}
+        {activeTab === "edit" && (
+          <CompareDatasets
+            key="edit"
+            autoEdit
+            liveSchema={liveSchema}
+            depGraph={depGraph}
+            comparison={comparison}
+          />
+        )}
+      </main>
     </div>
   );
 }
